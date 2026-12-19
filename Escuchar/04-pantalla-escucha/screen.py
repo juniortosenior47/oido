@@ -1,20 +1,39 @@
-"""Escucha y pinta una palabra usando únicamente el modelo OAF activo."""
-import json, os, sys
+"""Escucha de prueba: guarda OAF sin etiqueta y sin usar el modelo entrenado."""
+import os, sys
+from datetime import datetime
 from pathlib import Path
 import tkinter as tk
-import numpy as np, psycopg, sounddevice as sd
+from tkinter import scrolledtext
+import numpy as np
+import psycopg
+import sounddevice as sd
 from dotenv import load_dotenv
-ROOT=Path(__file__).resolve().parents[1]; sys.path.insert(0,str(ROOT/'oido-asr-core'))
-from oaf import extract, distance
-load_dotenv(Path(__file__).with_name('.env')); DB=os.environ['DATABASE_URL']
-with psycopg.connect(DB) as c, c.cursor() as q:
- q.execute("SELECT id,model_path,weights FROM oaf_models WHERE is_active ORDER BY created_at DESC LIMIT 1"); model=q.fetchone()
-if not model: raise SystemExit('Entrene y active un modelo OAF antes de escuchar.')
-model_id,path,weights=model; data=np.load(path); labels=data['labels']; prototypes=data['prototypes']; threshold=float(weights['confidence_threshold'])
-root=tk.Tk(); root.title('Escuchar — modelo OAF'); root.geometry('700x250'); text=tk.StringVar(value='Pulse Escuchar')
-tk.Label(root,textvariable=text,font=('Segoe UI',28),wraplength=650).pack(expand=True)
-def listen():
- audio=sd.rec(16000, samplerate=16000, channels=1, dtype='float32'); sd.wait(); f=extract(audio[:,0]); ds=np.array([distance(f,p) for p in prototypes]); i=int(ds.argmin()); confidence=float(1/(1+ds[i]))
- word=str(labels[i]) if confidence>=threshold else '[no reconocido]'; text.set(f'{word}\nConfianza: {confidence:.0%}')
- with psycopg.connect(DB) as c, c.cursor() as q: q.execute("INSERT INTO oaf_recognition_events(model_id,predicted_label,confidence) VALUES(%s,%s,%s)",(model_id,word,confidence))
-tk.Button(root,text='Escuchar 1 segundo',command=listen,font=('Segoe UI',16)).pack(pady=20); root.mainloop()
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'oido-asr-core'))
+from oaf import extract, FEATURE_VERSION
+
+load_dotenv(Path(__file__).with_name('.env'))
+DB = os.environ['DATABASE_URL']
+TESTS = Path(__file__).with_name('tests')
+
+root = tk.Tk(); root.title('Escuchar — captura de pruebas OAF'); root.geometry('700x400')
+status = tk.StringVar(value='Listo para escuchar una prueba.')
+tk.Label(root, textvariable=status, font=('Segoe UI', 14)).pack(pady=12)
+history = scrolledtext.ScrolledText(root, height=14, font=('Consolas', 10)); history.pack(fill='both', expand=True, padx=12)
+
+def listen_and_store():
+    status.set('Escuchando 1 segundo...')
+    root.update_idletasks()
+    audio = sd.rec(16_000, samplerate=16_000, channels=1, dtype='float32'); sd.wait()
+    features = extract(audio[:, 0]); TESTS.mkdir(exist_ok=True)
+    path = TESTS / f'prueba_{datetime.now():%Y%m%d_%H%M%S_%f}.npz'
+    np.savez_compressed(path, features=features)
+    with psycopg.connect(DB) as conn, conn.cursor() as cur:
+        cur.execute("INSERT INTO oaf_test_samples(feature_version,feature_path,frame_count,feature_count) VALUES(%s,%s,%s,%s) RETURNING id", (FEATURE_VERSION, str(path), len(features), features.shape[1]))
+        sample_id = cur.fetchone()[0]
+    history.insert(tk.END, f'{datetime.now():%H:%M:%S}  prueba {sample_id}\n  {len(features)} frames OAF guardados\n')
+    history.see(tk.END); status.set('Prueba almacenada. El modelo no fue usado.')
+
+tk.Button(root, text='Escuchar y guardar prueba', command=listen_and_store, font=('Segoe UI', 15)).pack(pady=12)
+root.mainloop()

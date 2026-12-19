@@ -134,6 +134,17 @@ CREATE TABLE oaf_recognition_events (
     feature_path TEXT, reviewed_label TEXT
 );
 
+-- Pruebas de escucha: patrones nuevos, sin etiqueta de entrenamiento y sin modelo.
+CREATE TABLE oaf_test_samples (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    feature_version VARCHAR(32) NOT NULL,
+    feature_path TEXT NOT NULL,
+    frame_count INTEGER NOT NULL,
+    feature_count INTEGER NOT NULL,
+    notes TEXT
+);
+
 CREATE INDEX idx_audio_segments_session ON audio_segments(session_id, sequence_number);
 CREATE INDEX idx_transcriptions_created ON transcriptions(created_at DESC);
 CREATE INDEX idx_learning_events_created ON learning_events(created_at DESC);
